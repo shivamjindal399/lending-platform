@@ -1,0 +1,29 @@
+# Build output
+target/
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+
+# Local env / secrets
+.env
+*.pem
+*.key
+
+# Logs
+*.log
+logs/
+
+# Postman / Newman reports
+newman/
+
+# Local planning notes
+PLAN.md
