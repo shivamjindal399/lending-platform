@@ -1,21 +1,25 @@
 package com.lending.common.web;
 
+import com.lending.common.security.ServiceTokenIssuer;
 import java.io.IOException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpRequest;
 import org.springframework.http.client.ClientHttpRequestExecution;
 import org.springframework.http.client.ClientHttpRequestInterceptor;
 import org.springframework.http.client.ClientHttpResponse;
 
 /**
- * Added to every RestClient a service uses for internal calls: forwards the correlation id
- * and attaches this service's own service token.
+ * Added to the RestClient a service uses to call ONE other internal service:
+ * forwards the correlation id and attaches a fresh service token whose audience is that service.
  */
 public class OutboundHeadersInterceptor implements ClientHttpRequestInterceptor {
 
-    private final String serviceToken;
+    private final ServiceTokenIssuer tokenIssuer;
+    private final String targetService;
 
-    public OutboundHeadersInterceptor(String serviceToken) {
-        this.serviceToken = serviceToken;
+    public OutboundHeadersInterceptor(ServiceTokenIssuer tokenIssuer, String targetService) {
+        this.tokenIssuer = tokenIssuer;
+        this.targetService = targetService;
     }
 
     @Override
@@ -25,9 +29,7 @@ public class OutboundHeadersInterceptor implements ClientHttpRequestInterceptor 
         if (requestId != null) {
             request.getHeaders().set(Headers.REQUEST_ID, requestId);
         }
-        if (serviceToken != null && !serviceToken.isBlank()) {
-            request.getHeaders().set(Headers.SERVICE_TOKEN, serviceToken);
-        }
+        request.getHeaders().set(HttpHeaders.AUTHORIZATION, "Bearer " + tokenIssuer.issue(targetService));
         return execution.execute(request, body);
     }
 }

@@ -9,6 +9,7 @@ public enum CommonErrorCode implements ErrorCode {
     MALFORMED_REQUEST(HttpStatus.BAD_REQUEST, "Request body is missing or malformed"),
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "Authentication required"),
     SERVICE_UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "Invalid or missing service token"),
+    SERVICE_FORBIDDEN(HttpStatus.FORBIDDEN, "Calling service is not allowed to use this endpoint"),
     FORBIDDEN(HttpStatus.FORBIDDEN, "Not allowed"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "Resource not found"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "HTTP method not allowed"),

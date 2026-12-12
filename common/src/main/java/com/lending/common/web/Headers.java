@@ -4,7 +4,6 @@ package com.lending.common.web;
 public final class Headers {
 
     public static final String REQUEST_ID = "X-Request-Id";
-    public static final String SERVICE_TOKEN = "X-Service-Token";
     public static final String USER_ID = "X-User-Id";
     public static final String CUSTOMER_ID = "X-Customer-Id";
     public static final String SESSION_ID = "X-Session-Id";

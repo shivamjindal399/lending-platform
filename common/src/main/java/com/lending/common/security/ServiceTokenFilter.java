@@ -2,40 +2,37 @@ package com.lending.common.security;
 
 import com.lending.common.api.ApiResponse;
 import com.lending.common.error.CommonErrorCode;
-import com.lending.common.web.Headers;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.Map;
 import java.util.Optional;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Protects every /internal/** endpoint: the caller must send a known X-Service-Token.
- * The matched caller name (e.g. "kyc-service") is stored as a request attribute so a service
- * can make per-caller decisions, e.g. only kyc-service may read unmasked PAN.
+ * Protects every /internal/** endpoint.
+ * 1. Authentication: "Authorization: Bearer &lt;service JWT&gt;" must be valid (401 otherwise).
+ * 2. Authorisation: the caller must be allowed to use this method + path (403 otherwise).
+ * The caller name is stored as a request attribute for per-caller decisions
+ * (e.g. only kyc-service may read an unmasked PAN).
  */
-@Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 10)
 public class ServiceTokenFilter extends OncePerRequestFilter {
 
     public static final String CALLER_ATTRIBUTE = "callerService";
     private static final String INTERNAL_PREFIX = "/internal/";
+    private static final String BEARER = "Bearer ";
 
-    private final InternalAuthProperties properties;
+    private final ServiceTokenVerifier verifier;
+    private final CallerAccessPolicy accessPolicy;
     private final JsonMapper jsonMapper;
 
-    public ServiceTokenFilter(InternalAuthProperties properties, JsonMapper jsonMapper) {
-        this.properties = properties;
+    public ServiceTokenFilter(ServiceTokenVerifier verifier, CallerAccessPolicy accessPolicy, JsonMapper jsonMapper) {
+        this.verifier = verifier;
+        this.accessPolicy = accessPolicy;
         this.jsonMapper = jsonMapper;
     }
 
@@ -47,29 +44,30 @@ public class ServiceTokenFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        Optional<String> caller = findCaller(request.getHeader(Headers.SERVICE_TOKEN));
+        Optional<String> caller = bearerToken(request).flatMap(verifier::verify);
         if (caller.isEmpty()) {
-            CommonErrorCode code = CommonErrorCode.SERVICE_UNAUTHORIZED;
-            response.setStatus(code.httpStatus().value());
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            jsonMapper.writeValue(response.getOutputStream(), ApiResponse.fail(code.name(), code.defaultMessage()));
+            reject(response, CommonErrorCode.SERVICE_UNAUTHORIZED);
+            return;
+        }
+        if (!accessPolicy.isAllowed(caller.get(), request.getMethod(), request.getRequestURI())) {
+            reject(response, CommonErrorCode.SERVICE_FORBIDDEN);
             return;
         }
         request.setAttribute(CALLER_ATTRIBUTE, caller.get());
         chain.doFilter(request, response);
     }
 
-    private Optional<String> findCaller(String token) {
-        if (token == null || token.isBlank()) {
+    private Optional<String> bearerToken(HttpServletRequest request) {
+        String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+        if (header == null || !header.startsWith(BEARER)) {
             return Optional.empty();
         }
-        byte[] given = token.getBytes(StandardCharsets.UTF_8);
-        for (Map.Entry<String, String> entry : properties.callers().entrySet()) {
-            // Constant-time comparison so response timing does not leak the token.
-            if (MessageDigest.isEqual(given, entry.getValue().getBytes(StandardCharsets.UTF_8))) {
-                return Optional.of(entry.getKey());
-            }
-        }
-        return Optional.empty();
+        return Optional.of(header.substring(BEARER.length()).trim());
+    }
+
+    private void reject(HttpServletResponse response, CommonErrorCode code) throws IOException {
+        response.setStatus(code.httpStatus().value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        jsonMapper.writeValue(response.getOutputStream(), ApiResponse.fail(code.name(), code.defaultMessage()));
     }
 }
