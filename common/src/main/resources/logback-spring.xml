@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Shared by every service (it ships inside the common jar).
+  One JSON object per line, with requestId from the MDC and the service name.
+  Code must never log OTP / PAN / DOB / tokens; the masks below are only a safety net
+  in case one slips into a message by mistake.
+-->
+<configuration>
+    <springProperty scope="context" name="serviceName" source="spring.application.name" defaultValue="unknown"/>
+
+    <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <customFields>{"service":"${serviceName}"}</customFields>
+            <fieldNames>
+                <timestamp>timestamp</timestamp>
+                <version>[ignore]</version>
+                <levelValue>[ignore]</levelValue>
+            </fieldNames>
+            <jsonGeneratorDecorator class="net.logstash.logback.mask.MaskingJsonGeneratorDecorator">
+                <defaultMask>****</defaultMask>
+                <!-- PAN, e.g. ABCDE1234F -->
+                <value>\b[A-Z]{5}[0-9]{4}[A-Z]\b</value>
+                <!-- JWT (access tokens) -->
+                <value>eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+</value>
+                <!-- Indian mobile numbers -->
+                <value>\b[6-9][0-9]{9}\b</value>
+            </jsonGeneratorDecorator>
+        </encoder>
+    </appender>
+
+    <logger name="com.lending" level="INFO"/>
+
+    <root level="INFO">
+        <appender-ref ref="JSON"/>
+    </root>
+</configuration>
