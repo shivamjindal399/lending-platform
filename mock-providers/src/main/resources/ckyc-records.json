@@ -1,0 +1,41 @@
+{
+  "_comment": "Canned CKYC registry data keyed by PAN. 'behaviour' drives the mock's outcome. Test data only, no real PII.",
+  "records": {
+    "ABCDE1234F": {
+      "behaviour": "FOUND",
+      "ckycNumber": "30012345678901",
+      "fullName": "RAHUL SHARMA",
+      "dob": "1990-05-15",
+      "gender": "M",
+      "photoRef": "ckyc-photo://30012345678901",
+      "addresses": [
+        {"type": "PERMANENT", "line1": "12 MG Road", "line2": "Indiranagar", "city": "Bengaluru", "state": "Karnataka", "pincode": "560038"}
+      ]
+    },
+    "LMNOP2345Q": {
+      "behaviour": "FOUND",
+      "ckycNumber": "30098765432109",
+      "fullName": "ANITA DESAI",
+      "dob": "1992-08-21",
+      "gender": "F",
+      "photoRef": "ckyc-photo://30098765432109",
+      "addresses": [
+        {"type": "PERMANENT", "line1": "45 Park Street", "line2": "", "city": "Kolkata", "state": "West Bengal", "pincode": "700016"}
+      ]
+    },
+    "FLAKY1111F": {
+      "behaviour": "FLAKY",
+      "ckycNumber": "30055555555555",
+      "fullName": "NEHA GUPTA",
+      "dob": "1995-03-20",
+      "gender": "F",
+      "photoRef": "ckyc-photo://30055555555555",
+      "addresses": [
+        {"type": "PERMANENT", "line1": "7 Civil Lines", "line2": "", "city": "Jaipur", "state": "Rajasthan", "pincode": "302006"}
+      ]
+    },
+    "PQRSX5678K": {"behaviour": "NOT_FOUND"},
+    "TIMEO9999T": {"behaviour": "TIMEOUT"},
+    "ERROR0000E": {"behaviour": "ERROR"}
+  }
+}
