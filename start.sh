@@ -44,6 +44,7 @@ cat <<URLS
 
 All services are up and healthy.
 
+  BFF (public API)            http://localhost:8080    Swagger UI: http://localhost:8080/swagger-ui.html
   Auth Service (internal)     http://localhost:8081    JWKS: http://localhost:8081/.well-known/jwks.json
   Customer Service (internal) http://localhost:8082
   KYC Service (internal)      http://localhost:8083

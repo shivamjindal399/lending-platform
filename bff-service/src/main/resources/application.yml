@@ -1,0 +1,68 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: bff-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/bff_db?connectionTimeZone=UTC
+    username: bff_svc
+    password: ${BFF_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+      connection-timeout: 3000
+  flyway:
+    placeholders:
+      # environment-specific downstream addresses, written into downstream_services on first migration
+      auth_url: ${AUTH_BASE_URL:http://auth-service:8080}
+      customer_url: ${CUSTOMER_BASE_URL:http://customer-service:8080}
+      kyc_url: ${KYC_BASE_URL:http://kyc-service:8080}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 500ms
+      connect-timeout: 1s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+# Routes are dynamic, so the docs are the hand-written static/openapi.yaml, shown by Swagger UI.
+# Code scanning is pointed at an empty package (the catch-all controller would only show /v1/**).
+springdoc:
+  packages-to-scan: com.lending.bff.none
+  swagger-ui:
+    url: /openapi.yaml
+    path: /swagger-ui.html
+
+internal-auth:
+  service-name: bff-service
+  private-key: ${BFF_SERVICE_PRIVATE_KEY}       # the BFF calls auth, customer and kyc
+  callers:
+    dev-tester:                                  # Postman: route admin API
+      public-key: ${DEV_TESTER_PUBLIC_KEY}
+      allow:
+        - "* /internal/admin/**"
+
+bff:
+  connect-timeout: 1s
+  auth:
+    base-url: ${AUTH_BASE_URL:http://auth-service:8080}
+    issuer: auth-service
+    audience: lending-app
+    timeout: 2s
+  cache:
+    routes: 5m
+    session: 60s
+    customer: 30s

@@ -141,7 +141,36 @@ services:
       mock-providers:
         condition: service_healthy
 
-  # More Java services are added here step by step (they reuse the x-java-service block above).
+  bff-service:
+    <<: *java-service
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        MODULE: bff-service
+    environment:
+      DB_HOST: mysql
+      BFF_DB_PASSWORD: ${BFF_DB_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      BFF_SERVICE_PRIVATE_KEY: ${BFF_SERVICE_PRIVATE_KEY}
+      DEV_TESTER_PUBLIC_KEY: ${DEV_TESTER_PUBLIC_KEY}
+      AUTH_BASE_URL: http://auth-service:8080
+      CUSTOMER_BASE_URL: http://customer-service:8080
+      KYC_BASE_URL: http://kyc-service:8080
+    ports:
+      - "127.0.0.1:8080:8080"   # the only public service
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      customer-service:
+        condition: service_healthy
+      kyc-service:
+        condition: service_healthy
 
 networks:
   internal:
