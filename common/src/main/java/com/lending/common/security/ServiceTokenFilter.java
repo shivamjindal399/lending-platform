@@ -9,6 +9,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Optional;
 import org.springframework.http.HttpHeaders;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.json.JsonMapper;
@@ -21,6 +23,8 @@ import tools.jackson.databind.json.JsonMapper;
  * (e.g. only kyc-service may read an unmasked PAN).
  */
 public class ServiceTokenFilter extends OncePerRequestFilter {
+
+    private static final Logger log = LoggerFactory.getLogger(ServiceTokenFilter.class);
 
     public static final String CALLER_ATTRIBUTE = "callerService";
     private static final String INTERNAL_PREFIX = "/internal/";
@@ -46,10 +50,14 @@ public class ServiceTokenFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         Optional<String> caller = bearerToken(request).flatMap(verifier::verify);
         if (caller.isEmpty()) {
+            log.warn("Internal call {} {} rejected: missing or invalid service token", request.getMethod(),
+                    request.getRequestURI());
             reject(response, CommonErrorCode.SERVICE_UNAUTHORIZED);
             return;
         }
         if (!accessPolicy.isAllowed(caller.get(), request.getMethod(), request.getRequestURI())) {
+            log.warn("Internal call {} {} by {} rejected: not on the allow-list", request.getMethod(),
+                    request.getRequestURI(), caller.get());
             reject(response, CommonErrorCode.SERVICE_FORBIDDEN);
             return;
         }

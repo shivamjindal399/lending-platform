@@ -1,0 +1,66 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: kyc-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/kyc_db?connectionTimeZone=UTC
+    username: kyc_svc
+    password: ${KYC_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 3000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+internal-auth:
+  service-name: kyc-service
+  private-key: ${KYC_SERVICE_PRIVATE_KEY}      # kyc-service calls customer-service
+  callers:
+    bff-service:
+      public-key: ${BFF_SERVICE_PUBLIC_KEY}
+      allow:
+        - "POST /internal/kyc/*/initiate"
+        - "GET /internal/kyc/requests/*"
+        - "GET /internal/kyc/customers/*/latest"
+        - "GET /internal/kyc/customers/*/history"
+    dev-tester:
+      public-key: ${DEV_TESTER_PUBLIC_KEY}
+      allow:
+        - "* /internal/**"
+
+kyc:
+  encryption-key: ${KYC_ENCRYPTION_KEY}
+  customer:
+    base-url: ${CUSTOMER_BASE_URL:http://localhost:8082}
+    connect-timeout: 1s
+    read-timeout: 3s
+  cersai:
+    base-url: ${CERSAI_BASE_URL:http://localhost:8090}
+    connect-timeout: 1s
+    read-timeout: 3s           # the TIMEOUT test PAN sleeps 15 s, so this fires
+  recovery:
+    stale-after: 2m
+    interval: 30s
+  outbox:
+    poll-interval: 1s

@@ -23,6 +23,7 @@
         <module>mock-providers</module>
         <module>auth-service</module>
         <module>customer-service</module>
+        <module>kyc-service</module>
     </modules>
 
     <properties>
