@@ -77,7 +77,7 @@ flowchart LR
     auth --- authdb
     cust --- custdb
     kyc -- "search / download (retried)" --> mock
-    kyc -- "kyc-profile; status events via outbox" --> cust
+    kyc -- "kyc-profile + status events via outbox" --> cust
     kyc --- kycdb
 ```
 
@@ -123,7 +123,7 @@ sequenceDiagram
 
     U->>B: POST /v1/customers/register (+ Idempotency-Key)
     B->>C: POST /internal/customers  [X-User-Id, X-User-Mobile from the token/session]
-    C-->>U: 201 REGISTERED (PAN masked; PAN/DOB encrypted at rest)
+    B-->>U: 201 REGISTERED (PAN masked, PAN/DOB encrypted at rest)
 
     U->>B: POST /v1/kyc/ckyc/initiate
     B->>B: CUSTOMER_STATUS: REGISTERED or KYC_REJECTED only
@@ -617,15 +617,15 @@ Age must be 18-65 on registration (`NOT_ELIGIBLE_AGE` 422 otherwise).
 
 ## Commit history
 
-```
-dc95a03 chore: initialize repository
-48d5f32 build: scaffold Maven project, common module and Docker infrastructure
-0bd4426 feat(common): signed short-lived service tokens with per-caller allow-list
-8a16cd8 feat(auth): mobile OTP login with sessions, tokens and lockout
-ee5f744 feat(mock): CKYC (CERSAI) registry mock with scenario PANs
-2ed9b66 feat(customer): registration, profile and lifecycle status service
-998b401 feat(kyc): CKYC verification service with async flow and outbox
-db2cbdd feat(bff): config-driven public gateway with rules and caching
-fefccdf feat(postman): collections per service, e2e journey and Newman runner
-```
-(plus the documentation commit; see `git log` for the full messages.)
+One commit per step, in build order (`git log --reverse` shows the full messages):
+
+1. `chore: initialize repository`
+2. `build: scaffold Maven project, common module and Docker infrastructure`
+3. `feat(common): signed short-lived service tokens with per-caller allow-list`
+4. `feat(auth): mobile OTP login with sessions, tokens and lockout`
+5. `feat(mock): CKYC (CERSAI) registry mock with scenario PANs`
+6. `feat(customer): registration, profile and lifecycle status service`
+7. `feat(kyc): CKYC verification service with async flow and outbox`
+8. `feat(bff): config-driven public gateway with rules and caching`
+9. `feat(postman): collections per service, e2e journey and Newman runner`
+10. `docs: README with architecture, journey, design note and data model`
