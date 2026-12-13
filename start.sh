@@ -44,8 +44,9 @@ cat <<URLS
 
 All services are up and healthy.
 
-  Auth Service (internal)   http://localhost:8081    JWKS: http://localhost:8081/.well-known/jwks.json
-  Mock providers            http://localhost:8090    last SMS: /mock/sms/latest?mobile=<mobile>
+  Auth Service (internal)     http://localhost:8081    JWKS: http://localhost:8081/.well-known/jwks.json
+  Customer Service (internal) http://localhost:8082
+  Mock providers              http://localhost:8090    last SMS: /mock/sms/latest?mobile=<mobile>
 
   MySQL  localhost:${MYSQL_PORT:-3306}   schemas: auth_db, customer_db, kyc_db, bff_db
   Redis  localhost:${REDIS_PORT:-6379}

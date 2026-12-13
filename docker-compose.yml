@@ -96,6 +96,27 @@ services:
       mock-providers:
         condition: service_healthy
 
+  customer-service:
+    <<: *java-service
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        MODULE: customer-service
+    environment:
+      DB_HOST: mysql
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD}
+      CUSTOMER_ENCRYPTION_KEY: ${CUSTOMER_ENCRYPTION_KEY}
+      CUSTOMER_HMAC_KEY: ${CUSTOMER_HMAC_KEY}
+      BFF_SERVICE_PUBLIC_KEY: ${BFF_SERVICE_PUBLIC_KEY}
+      KYC_SERVICE_PUBLIC_KEY: ${KYC_SERVICE_PUBLIC_KEY}
+      DEV_TESTER_PUBLIC_KEY: ${DEV_TESTER_PUBLIC_KEY}
+    ports:
+      - "127.0.0.1:8082:8080"   # internal API, exposed on localhost for evaluation only
+    depends_on:
+      mysql:
+        condition: service_healthy
+
   # More Java services are added here step by step (they reuse the x-java-service block above).
 
 networks:

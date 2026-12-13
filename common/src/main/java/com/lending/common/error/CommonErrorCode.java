@@ -14,6 +14,7 @@ public enum CommonErrorCode implements ErrorCode {
     NOT_FOUND(HttpStatus.NOT_FOUND, "Resource not found"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "HTTP method not allowed"),
     VERSION_CONFLICT(HttpStatus.CONFLICT, "Resource was modified by another request, reload and retry"),
+    DUPLICATE_RESOURCE(HttpStatus.CONFLICT, "Resource already exists"),
     DOWNSTREAM_ERROR(HttpStatus.BAD_GATEWAY, "A dependent service failed"),
     DOWNSTREAM_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "A dependent service timed out"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Something went wrong");

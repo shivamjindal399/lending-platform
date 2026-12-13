@@ -1,0 +1,61 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: customer-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/customer_db?connectionTimeZone=UTC
+    username: customer_svc
+    password: ${CUSTOMER_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 3000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+internal-auth:
+  service-name: customer-service
+  callers:
+    bff-service:
+      public-key: ${BFF_SERVICE_PUBLIC_KEY}
+      allow:
+        - "POST /internal/customers"
+        - "GET /internal/customers/*"
+        - "GET /internal/customers/by-user/*"
+        - "PATCH /internal/customers/*"
+        - "GET /internal/customers/*/status-history"
+    kyc-service:
+      public-key: ${KYC_SERVICE_PUBLIC_KEY}
+      allow:
+        - "GET /internal/customers/*/kyc-profile"
+        - "PUT /internal/customers/*/status"
+    dev-tester:
+      public-key: ${DEV_TESTER_PUBLIC_KEY}
+      allow:
+        - "* /internal/**"
+
+customer:
+  encryption-key: ${CUSTOMER_ENCRYPTION_KEY}
+  hmac-key: ${CUSTOMER_HMAC_KEY}
+  min-age: 18
+  max-age: 65
