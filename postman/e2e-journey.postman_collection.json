@@ -1,0 +1,2463 @@
+{
+  "info": {
+    "name": "Lending Platform - E2E journey",
+    "description": "The assignment journey through the public BFF, plus the negative cases. Every run uses fresh random mobiles and PANs, so it can be re-run on the same stack. Internal calls (route admin, expired token) sign a short-lived service token with the dev-tester key (Postman JWT auth).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Time claims for the service token (JWT auth) of internal calls",
+          "const now = Math.floor(Date.now() / 1000);",
+          "pm.variables.set('nowEpoch', now);",
+          "pm.variables.set('expEpoch', now + 60);",
+          "",
+          "// Shared helpers, available to every request of this collection",
+          "utils = {",
+          "  digits: n => Array.from({length: n}, () => Math.floor(Math.random() * 10)).join(''),",
+          "  mobile: () => '7' + utils.digits(9),",
+          "  pan: (letters, last) => letters + utils.digits(4) + last,",
+          "};"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Happy path: login -> register -> KYC verified",
+      "item": [
+        {
+          "id": "h-otp-send",
+          "name": "Send OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "postman-{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/send",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('mobile', utils.mobile());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.success).to.eql(true);",
+                  "  pm.expect(b.requestId).to.be.a('string');",
+                  "});",
+                  "pm.test('X-Request-Id echoed', () => pm.expect(pm.response.headers.get('X-Request-Id')).to.match(/^postman-/));",
+                  "pm.collectionVariables.set('challengeId', pm.response.json().data.challengeId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-otp-read",
+          "name": "Read OTP from mock SMS gateway (dev only)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{mockUrl}}/mock/sms/latest?mobile={{mobile}}",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('otp', pm.response.json().data.otp);",
+                  "pm.test('OTP is 6 digits', () => pm.expect(pm.collectionVariables.get('otp')).to.match(/^\\d{6}$/));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-otp-verify",
+          "name": "Verify OTP -> tokens",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/verify",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\",\n  \"otp\": \"{{otp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('new user gets tokens', () => {",
+                  "  pm.expect(d.newUser).to.eql(true);",
+                  "  pm.expect(d.tokenType).to.eql('Bearer');",
+                  "  pm.expect(d.accessTokenExpiresIn).to.eql(900);",
+                  "});",
+                  "pm.collectionVariables.set('accessToken', d.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', d.refreshToken);",
+                  "pm.collectionVariables.set('userId', d.userId);",
+                  "pm.collectionVariables.set('sessionId', d.sessionId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-kyc-before-register",
+          "name": "KYC before registration is blocked by a BFF rule",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/ckyc/initiate",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+                  "pm.test('error code CUSTOMER_NOT_REGISTERED', () => pm.expect(pm.response.json().error.code).to.eql('CUSTOMER_NOT_REGISTERED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-register",
+          "name": "Register (REGISTERED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/customers/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Rahul Sharma\",\n  \"dob\": \"1990-05-15\",\n  \"gender\": \"MALE\",\n  \"email\": \"user{{mobile}}@example.com\",\n  \"pan\": \"{{pan}}\",\n  \"currentAddress\": {\n    \"line1\": \"Flat 4B, Lake View Apartments\",\n    \"line2\": \"Kalyani Nagar\",\n    \"city\": \"Pune\",\n    \"state\": \"Maharashtra\",\n    \"pincode\": \"411006\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('pan', utils.pan('ABCDE', 'F')); // matches the canned CKYC record of RAHUL SHARMA",
+                  "pm.collectionVariables.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('status REGISTERED, PAN masked, mobile from login', () => {",
+                  "  pm.expect(d.status).to.eql('REGISTERED');",
+                  "  pm.expect(d.pan).to.match(/^XXXXX\\d{4}X$/);",
+                  "  pm.expect(d.mobile).to.eql(pm.collectionVariables.get('mobile'));",
+                  "});",
+                  "pm.collectionVariables.set('customerId', d.customerId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-register-replay",
+          "name": "Register again with the same Idempotency-Key (safe retry)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/customers/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Rahul Sharma\",\n  \"dob\": \"1990-05-15\",\n  \"gender\": \"MALE\",\n  \"email\": \"user{{mobile}}@example.com\",\n  \"pan\": \"{{pan}}\",\n  \"currentAddress\": {\n    \"line1\": \"Flat 4B, Lake View Apartments\",\n    \"line2\": \"Kalyani Nagar\",\n    \"city\": \"Pune\",\n    \"state\": \"Maharashtra\",\n    \"pincode\": \"411006\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 (replayed, not created twice)', () => pm.response.to.have.status(200));",
+                  "pm.test('same customer', () => pm.expect(pm.response.json().data.customerId).to.eql(pm.collectionVariables.get('customerId')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-kyc-initiate",
+          "name": "Initiate CKYC (IN_PROGRESS)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/ckyc/initiate",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.test('IN_PROGRESS', () => pm.expect(pm.response.json().data.status).to.eql('IN_PROGRESS'));",
+                  "pm.collectionVariables.set('pollCount', 0);",
+                  "pm.collectionVariables.set('kycRequestId', pm.response.json().data.kycRequestId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-kyc-poll",
+          "name": "Poll KYC status until VERIFIED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/status",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// wait between polls (not before the first one)",
+                  "if (Number(pm.collectionVariables.get('pollCount') || 0) > 0) {",
+                  "  setTimeout(() => {}, Number(pm.environment.get('pollIntervalMs') || 1000));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const polls = Number(pm.collectionVariables.get('pollCount') || 0) + 1;",
+                  "pm.collectionVariables.set('pollCount', polls);",
+                  "const maxPolls = Number(pm.environment.get('maxPolls') || 20);",
+                  "if (body.data && body.data.status === 'IN_PROGRESS' && polls < maxPolls) {",
+                  "  console.log(`KYC still IN_PROGRESS (poll ${polls}), polling again`);",
+                  "  postman.setNextRequest(pm.info.requestId);",
+                  "} else {",
+                  "  pm.collectionVariables.set('pollCount', 0);",
+                  "  pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "  pm.test('KYC finished as VERIFIED', () => pm.expect(body.data.status).to.eql('VERIFIED'));",
+                  "}",
+                  "if (body.data.status !== 'IN_PROGRESS') {",
+                  "  pm.test('steps SEARCH, DOWNLOAD, MATCH', () => pm.expect(body.data.steps.map(s => s.step)).to.include.members(['SEARCH', 'DOWNLOAD', 'MATCH']));",
+                  "  pm.test('CKYC number masked', () => pm.expect(body.data.result.referenceNumber).to.match(/^X+\\d{4}$/));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-me",
+          "name": "My profile: KYC_VERIFIED + KYC address",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/customers/me",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 500); // let the outbox deliver the status event"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('status KYC_VERIFIED', () => pm.expect(d.status).to.eql('KYC_VERIFIED'));",
+                  "pm.test('KYC address from CKYC is present', () => {",
+                  "  const kyc = d.addresses.find(a => a.type === 'KYC');",
+                  "  pm.expect(kyc, 'KYC address').to.exist;",
+                  "  pm.expect(kyc.source).to.eql('CKYC');",
+                  "  pm.expect(kyc.city).to.eql('Bengaluru');",
+                  "});",
+                  "pm.collectionVariables.set('customerVersion', d.version);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-history",
+          "name": "My status history",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/customers/me/status-history",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('went through KYC_PENDING to KYC_VERIFIED', () => {",
+                  "  const to = pm.response.json().data.map(h => h.to);",
+                  "  pm.expect(to).to.include.members(['REGISTERED', 'KYC_PENDING', 'KYC_VERIFIED']);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-patch-locked",
+          "name": "Changing the name after KYC is refused",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/customers/me",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Someone Else\",\n  \"version\": \"{{customerVersion}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+                  "pm.test('error code KYC_FIELDS_LOCKED', () => pm.expect(pm.response.json().error.code).to.eql('KYC_FIELDS_LOCKED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-patch-email",
+          "name": "Changing the email is allowed",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/customers/me",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"new.{{mobile}}@example.com\",\n  \"version\": {{customerVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('customerVersion', pm.response.json().data.version);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-refresh",
+          "name": "Refresh tokens (rotation)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/token/refresh",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('oldRefreshToken', pm.collectionVariables.get('refreshToken'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('accessToken', pm.response.json().data.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', pm.response.json().data.refreshToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "h-refresh-reuse",
+          "name": "Old refresh token no longer works",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/token/refresh",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{oldRefreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('error code INVALID_REFRESH_TOKEN', () => pm.expect(pm.response.json().error.code).to.eql('INVALID_REFRESH_TOKEN'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. New route without a BFF redeploy (GET /v1/kyc/history)",
+      "item": [
+        {
+          "id": "r-list",
+          "name": "Admin: find /v1/kyc/history (from an earlier run?)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/internal/admin/routes",
+            "auth": {
+              "type": "jwt",
+              "jwt": [
+                {
+                  "key": "algorithm",
+                  "value": "ES256",
+                  "type": "string"
+                },
+                {
+                  "key": "privateKey",
+                  "value": "{{devTesterPrivateKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "payload",
+                  "value": "{\"iss\": \"dev-tester\", \"aud\": \"bff-service\", \"iat\": {{nowEpoch}}, \"exp\": {{expEpoch}}, \"jti\": \"{{$guid}}\"}",
+                  "type": "string"
+                },
+                {
+                  "key": "isSecretBase64Encoded",
+                  "value": false,
+                  "type": "boolean"
+                },
+                {
+                  "key": "addTokenTo",
+                  "value": "header",
+                  "type": "string"
+                },
+                {
+                  "key": "headerPrefix",
+                  "value": "Bearer",
+                  "type": "string"
+                },
+                {
+                  "key": "queryParamKey",
+                  "value": "token",
+                  "type": "string"
+                },
+                {
+                  "key": "header",
+                  "value": "{}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json().data.find(x => x.httpMethod === 'GET' && x.publicPath === '/v1/kyc/history');",
+                  "pm.collectionVariables.set('historyRouteId', r ? r.id : '');",
+                  "if (!r) { postman.setNextRequest('r-before'); } // nothing to clean up"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "r-disable-old",
+          "name": "Admin: switch the old route off (re-runs only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/internal/admin/routes/{{historyRouteId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "jwt",
+              "jwt": [
+                {
+                  "key": "algorithm",
+                  "value": "ES256",
+                  "type": "string"
+                },
+                {
+                  "key": "privateKey",
+                  "value": "{{devTesterPrivateKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "payload",
+                  "value": "{\"iss\": \"dev-tester\", \"aud\": \"bff-service\", \"iat\": {{nowEpoch}}, \"exp\": {{expEpoch}}, \"jti\": \"{{$guid}}\"}",
+                  "type": "string"
+                },
+                {
+                  "key": "isSecretBase64Encoded",
+                  "value": false,
+                  "type": "boolean"
+                },
+                {
+                  "key": "addTokenTo",
+                  "value": "header",
+                  "type": "string"
+                },
+                {
+                  "key": "headerPrefix",
+                  "value": "Bearer",
+                  "type": "string"
+                },
+                {
+                  "key": "queryParamKey",
+                  "value": "token",
+                  "type": "string"
+                },
+                {
+                  "key": "header",
+                  "value": "{}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "r-before",
+          "name": "GET /v1/kyc/history does not exist yet",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/history",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+                  "pm.test('error code ROUTE_NOT_FOUND', () => pm.expect(pm.response.json().error.code).to.eql('ROUTE_NOT_FOUND'));",
+                  "if (pm.collectionVariables.get('historyRouteId')) { postman.setNextRequest('r-enable'); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "r-add",
+          "name": "Admin: add the route (stored in bff_db, cache refreshed)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/internal/admin/routes",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"httpMethod\": \"GET\",\n  \"publicPath\": \"/v1/kyc/history\",\n  \"serviceName\": \"kyc-service\",\n  \"downstreamMethod\": \"GET\",\n  \"downstreamPath\": \"/internal/kyc/customers/{customerId}/history\",\n  \"description\": \"All my KYC attempts\",\n  \"rules\": [\n    {\n      \"type\": \"AUTH_REQUIRED\"\n    },\n    {\n      \"type\": \"RESOLVE_CUSTOMER\",\n      \"params\": {\n        \"required\": true\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "jwt",
+              "jwt": [
+                {
+                  "key": "algorithm",
+                  "value": "ES256",
+                  "type": "string"
+                },
+                {
+                  "key": "privateKey",
+                  "value": "{{devTesterPrivateKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "payload",
+                  "value": "{\"iss\": \"dev-tester\", \"aud\": \"bff-service\", \"iat\": {{nowEpoch}}, \"exp\": {{expEpoch}}, \"jti\": \"{{$guid}}\"}",
+                  "type": "string"
+                },
+                {
+                  "key": "isSecretBase64Encoded",
+                  "value": false,
+                  "type": "boolean"
+                },
+                {
+                  "key": "addTokenTo",
+                  "value": "header",
+                  "type": "string"
+                },
+                {
+                  "key": "headerPrefix",
+                  "value": "Bearer",
+                  "type": "string"
+                },
+                {
+                  "key": "queryParamKey",
+                  "value": "token",
+                  "type": "string"
+                },
+                {
+                  "key": "header",
+                  "value": "{}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "postman.setNextRequest('r-after');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "r-enable",
+          "name": "Admin: switch the route on (re-runs only)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/internal/admin/routes/{{historyRouteId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "jwt",
+              "jwt": [
+                {
+                  "key": "algorithm",
+                  "value": "ES256",
+                  "type": "string"
+                },
+                {
+                  "key": "privateKey",
+                  "value": "{{devTesterPrivateKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "payload",
+                  "value": "{\"iss\": \"dev-tester\", \"aud\": \"bff-service\", \"iat\": {{nowEpoch}}, \"exp\": {{expEpoch}}, \"jti\": \"{{$guid}}\"}",
+                  "type": "string"
+                },
+                {
+                  "key": "isSecretBase64Encoded",
+                  "value": false,
+                  "type": "boolean"
+                },
+                {
+                  "key": "addTokenTo",
+                  "value": "header",
+                  "type": "string"
+                },
+                {
+                  "key": "headerPrefix",
+                  "value": "Bearer",
+                  "type": "string"
+                },
+                {
+                  "key": "queryParamKey",
+                  "value": "token",
+                  "type": "string"
+                },
+                {
+                  "key": "header",
+                  "value": "{}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "r-after",
+          "name": "GET /v1/kyc/history now works",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/history",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('lists my verified CKYC attempt', () => {",
+                  "  const list = pm.response.json().data;",
+                  "  pm.expect(list.length).to.be.at.least(1);",
+                  "  pm.expect(list[0].status).to.eql('VERIFIED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Three wrong OTPs -> locked",
+      "item": [
+        {
+          "id": "l-send",
+          "name": "Send OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/send",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{lockMobile}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('lockMobile', utils.mobile());",
+                  "pm.collectionVariables.set('wrongTries', 0);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "l-wrong",
+          "name": "Verify with a wrong OTP (x3)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/verify",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{lockMobile}}\",\n  \"otp\": \"000000\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const n = Number(pm.collectionVariables.get('wrongTries')) + 1;",
+                  "pm.collectionVariables.set('wrongTries', n);",
+                  "if (n < 3) {",
+                  "  pm.test(`try ${n}: 400 OTP_INVALID`, () => { pm.response.to.have.status(400); pm.expect(pm.response.json().error.code).to.eql('OTP_INVALID'); });",
+                  "  postman.setNextRequest(pm.info.requestId);",
+                  "} else {",
+                  "  pm.test('try 3: 423 OTP_LOCKED', () => { pm.response.to.have.status(423); pm.expect(pm.response.json().error.code).to.eql('OTP_LOCKED'); });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "l-read",
+          "name": "Read the real OTP",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{mockUrl}}/mock/sms/latest?mobile={{lockMobile}}",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('lockOtp', pm.response.json().data.otp);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "l-right",
+          "name": "Even the right OTP is refused now",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/verify",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{lockMobile}}\",\n  \"otp\": \"{{lockOtp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 423', () => pm.response.to.have.status(423));",
+                  "pm.test('error code OTP_LOCKED', () => pm.expect(pm.response.json().error.code).to.eql('OTP_LOCKED'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. OTP send rate limit -> 429",
+      "item": [
+        {
+          "id": "rl-send",
+          "name": "Send OTP 4 times for one mobile",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/send",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{rlMobile}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('rlCount')) {",
+                  "  pm.collectionVariables.set('rlMobile', utils.mobile());",
+                  "  pm.collectionVariables.set('rlCount', 0);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const n = Number(pm.collectionVariables.get('rlCount')) + 1;",
+                  "pm.collectionVariables.set('rlCount', n);",
+                  "const code = pm.response.code, err = (pm.response.json().error || {}).code;",
+                  "if (n === 1) pm.test('1st: 200 sent', () => pm.expect(code).to.eql(200));",
+                  "if (n === 2 || n === 3) pm.test(`${n}: 429 OTP_RESEND_COOLDOWN (Auth)`, () => { pm.expect(code).to.eql(429); pm.expect(err).to.eql('OTP_RESEND_COOLDOWN'); });",
+                  "if (n === 4) pm.test('4th: 429 RATE_LIMITED (BFF, 3 per 10 min)', () => { pm.expect(code).to.eql(429); pm.expect(err).to.eql('RATE_LIMITED'); });",
+                  "if (n < 4) { postman.setNextRequest(pm.info.requestId); } else { pm.collectionVariables.set('rlCount', ''); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Expired token -> 401, logout -> 401",
+      "item": [
+        {
+          "id": "t-expired-get",
+          "name": "Get an already-expired access token (Auth dev endpoint)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{authUrl}}/internal/dev/tokens/expired",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"sessionId\": \"{{sessionId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "jwt",
+              "jwt": [
+                {
+                  "key": "algorithm",
+                  "value": "ES256",
+                  "type": "string"
+                },
+                {
+                  "key": "privateKey",
+                  "value": "{{devTesterPrivateKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "payload",
+                  "value": "{\"iss\": \"dev-tester\", \"aud\": \"auth-service\", \"iat\": {{nowEpoch}}, \"exp\": {{expEpoch}}, \"jti\": \"{{$guid}}\"}",
+                  "type": "string"
+                },
+                {
+                  "key": "isSecretBase64Encoded",
+                  "value": false,
+                  "type": "boolean"
+                },
+                {
+                  "key": "addTokenTo",
+                  "value": "header",
+                  "type": "string"
+                },
+                {
+                  "key": "headerPrefix",
+                  "value": "Bearer",
+                  "type": "string"
+                },
+                {
+                  "key": "queryParamKey",
+                  "value": "token",
+                  "type": "string"
+                },
+                {
+                  "key": "header",
+                  "value": "{}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('expiredToken', pm.response.json().data.accessToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "t-expired-use",
+          "name": "Use the expired token",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/customers/me",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expiredToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('error code TOKEN_EXPIRED', () => pm.expect(pm.response.json().error.code).to.eql('TOKEN_EXPIRED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "t-logout",
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{bffUrl}}/v1/auth/logout",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "t-after-logout",
+          "name": "Access token stops working at once",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/customers/me",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('error code SESSION_REVOKED', () => pm.expect(pm.response.json().error.code).to.eql('SESSION_REVOKED'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. KYC rejected: PAN not in CKYC registry",
+      "item": [
+        {
+          "id": "nf-otp-send",
+          "name": "Send OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "postman-{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/send",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('mobile', utils.mobile());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.success).to.eql(true);",
+                  "  pm.expect(b.requestId).to.be.a('string');",
+                  "});",
+                  "pm.test('X-Request-Id echoed', () => pm.expect(pm.response.headers.get('X-Request-Id')).to.match(/^postman-/));",
+                  "pm.collectionVariables.set('challengeId', pm.response.json().data.challengeId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nf-otp-read",
+          "name": "Read OTP from mock SMS gateway (dev only)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{mockUrl}}/mock/sms/latest?mobile={{mobile}}",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('otp', pm.response.json().data.otp);",
+                  "pm.test('OTP is 6 digits', () => pm.expect(pm.collectionVariables.get('otp')).to.match(/^\\d{6}$/));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nf-otp-verify",
+          "name": "Verify OTP -> tokens",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/verify",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\",\n  \"otp\": \"{{otp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('new user gets tokens', () => {",
+                  "  pm.expect(d.newUser).to.eql(true);",
+                  "  pm.expect(d.tokenType).to.eql('Bearer');",
+                  "  pm.expect(d.accessTokenExpiresIn).to.eql(900);",
+                  "});",
+                  "pm.collectionVariables.set('accessToken', d.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', d.refreshToken);",
+                  "pm.collectionVariables.set('userId', d.userId);",
+                  "pm.collectionVariables.set('sessionId', d.sessionId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nf-register",
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/customers/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Priya Verma\",\n  \"dob\": \"1991-02-11\",\n  \"gender\": \"FEMALE\",\n  \"email\": \"user{{mobile}}@example.com\",\n  \"pan\": \"{{pan}}\",\n  \"currentAddress\": {\n    \"line1\": \"Flat 4B, Lake View Apartments\",\n    \"line2\": \"Kalyani Nagar\",\n    \"city\": \"Pune\",\n    \"state\": \"Maharashtra\",\n    \"pincode\": \"411006\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('pan', utils.pan('PQRSX', 'K'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('customerId', pm.response.json().data.customerId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nf-kyc-initiate",
+          "name": "Initiate CKYC",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/ckyc/initiate",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('pollCount', 0);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nf-kyc-poll",
+          "name": "Poll KYC status until finished",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/status",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// wait between polls (not before the first one)",
+                  "if (Number(pm.collectionVariables.get('pollCount') || 0) > 0) {",
+                  "  setTimeout(() => {}, Number(pm.environment.get('pollIntervalMs') || 1000));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const polls = Number(pm.collectionVariables.get('pollCount') || 0) + 1;",
+                  "pm.collectionVariables.set('pollCount', polls);",
+                  "const maxPolls = Number(pm.environment.get('maxPolls') || 20);",
+                  "if (body.data && body.data.status === 'IN_PROGRESS' && polls < maxPolls) {",
+                  "  console.log(`KYC still IN_PROGRESS (poll ${polls}), polling again`);",
+                  "  postman.setNextRequest(pm.info.requestId);",
+                  "} else {",
+                  "  pm.collectionVariables.set('pollCount', 0);",
+                  "  pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "  pm.test('KYC finished as REJECTED', () => pm.expect(body.data.status).to.eql('REJECTED'));",
+                  "  pm.test('failure code CKYC_NOT_FOUND', () => pm.expect(body.data.failureCode).to.eql('CKYC_NOT_FOUND'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nf-me",
+          "name": "Customer is KYC_REJECTED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/customers/me",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 500); // let the outbox deliver the status event"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('customer status KYC_REJECTED', () => pm.expect(pm.response.json().data.status).to.eql('KYC_REJECTED'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. KYC rejected: name does not match the registry",
+      "item": [
+        {
+          "id": "nm-otp-send",
+          "name": "Send OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "postman-{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/send",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('mobile', utils.mobile());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.success).to.eql(true);",
+                  "  pm.expect(b.requestId).to.be.a('string');",
+                  "});",
+                  "pm.test('X-Request-Id echoed', () => pm.expect(pm.response.headers.get('X-Request-Id')).to.match(/^postman-/));",
+                  "pm.collectionVariables.set('challengeId', pm.response.json().data.challengeId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nm-otp-read",
+          "name": "Read OTP from mock SMS gateway (dev only)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{mockUrl}}/mock/sms/latest?mobile={{mobile}}",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('otp', pm.response.json().data.otp);",
+                  "pm.test('OTP is 6 digits', () => pm.expect(pm.collectionVariables.get('otp')).to.match(/^\\d{6}$/));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nm-otp-verify",
+          "name": "Verify OTP -> tokens",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/verify",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\",\n  \"otp\": \"{{otp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('new user gets tokens', () => {",
+                  "  pm.expect(d.newUser).to.eql(true);",
+                  "  pm.expect(d.tokenType).to.eql('Bearer');",
+                  "  pm.expect(d.accessTokenExpiresIn).to.eql(900);",
+                  "});",
+                  "pm.collectionVariables.set('accessToken', d.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', d.refreshToken);",
+                  "pm.collectionVariables.set('userId', d.userId);",
+                  "pm.collectionVariables.set('sessionId', d.sessionId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nm-register",
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/customers/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Priya Verma\",\n  \"dob\": \"1992-08-21\",\n  \"gender\": \"FEMALE\",\n  \"email\": \"user{{mobile}}@example.com\",\n  \"pan\": \"{{pan}}\",\n  \"currentAddress\": {\n    \"line1\": \"Flat 4B, Lake View Apartments\",\n    \"line2\": \"Kalyani Nagar\",\n    \"city\": \"Pune\",\n    \"state\": \"Maharashtra\",\n    \"pincode\": \"411006\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('pan', utils.pan('LMNOP', 'Q'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('customerId', pm.response.json().data.customerId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nm-kyc-initiate",
+          "name": "Initiate CKYC",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/ckyc/initiate",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('pollCount', 0);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nm-kyc-poll",
+          "name": "Poll KYC status until finished",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/status",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// wait between polls (not before the first one)",
+                  "if (Number(pm.collectionVariables.get('pollCount') || 0) > 0) {",
+                  "  setTimeout(() => {}, Number(pm.environment.get('pollIntervalMs') || 1000));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const polls = Number(pm.collectionVariables.get('pollCount') || 0) + 1;",
+                  "pm.collectionVariables.set('pollCount', polls);",
+                  "const maxPolls = Number(pm.environment.get('maxPolls') || 20);",
+                  "if (body.data && body.data.status === 'IN_PROGRESS' && polls < maxPolls) {",
+                  "  console.log(`KYC still IN_PROGRESS (poll ${polls}), polling again`);",
+                  "  postman.setNextRequest(pm.info.requestId);",
+                  "} else {",
+                  "  pm.collectionVariables.set('pollCount', 0);",
+                  "  pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "  pm.test('KYC finished as REJECTED', () => pm.expect(body.data.status).to.eql('REJECTED'));",
+                  "  pm.test('failure code NAME_MISMATCH', () => pm.expect(body.data.failureCode).to.eql('NAME_MISMATCH'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "nm-me",
+          "name": "Customer is KYC_REJECTED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/customers/me",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 500); // let the outbox deliver the status event"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('customer status KYC_REJECTED', () => pm.expect(pm.response.json().data.status).to.eql('KYC_REJECTED'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "8. KYC failed: registry keeps erroring (customer back to REGISTERED)",
+      "item": [
+        {
+          "id": "er-otp-send",
+          "name": "Send OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "postman-{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/send",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('mobile', utils.mobile());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.success).to.eql(true);",
+                  "  pm.expect(b.requestId).to.be.a('string');",
+                  "});",
+                  "pm.test('X-Request-Id echoed', () => pm.expect(pm.response.headers.get('X-Request-Id')).to.match(/^postman-/));",
+                  "pm.collectionVariables.set('challengeId', pm.response.json().data.challengeId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "er-otp-read",
+          "name": "Read OTP from mock SMS gateway (dev only)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{mockUrl}}/mock/sms/latest?mobile={{mobile}}",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('otp', pm.response.json().data.otp);",
+                  "pm.test('OTP is 6 digits', () => pm.expect(pm.collectionVariables.get('otp')).to.match(/^\\d{6}$/));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "er-otp-verify",
+          "name": "Verify OTP -> tokens",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/verify",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\",\n  \"otp\": \"{{otp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('new user gets tokens', () => {",
+                  "  pm.expect(d.newUser).to.eql(true);",
+                  "  pm.expect(d.tokenType).to.eql('Bearer');",
+                  "  pm.expect(d.accessTokenExpiresIn).to.eql(900);",
+                  "});",
+                  "pm.collectionVariables.set('accessToken', d.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', d.refreshToken);",
+                  "pm.collectionVariables.set('userId', d.userId);",
+                  "pm.collectionVariables.set('sessionId', d.sessionId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "er-register",
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/customers/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Amit Kumar\",\n  \"dob\": \"1988-11-02\",\n  \"gender\": \"MALE\",\n  \"email\": \"user{{mobile}}@example.com\",\n  \"pan\": \"{{pan}}\",\n  \"currentAddress\": {\n    \"line1\": \"Flat 4B, Lake View Apartments\",\n    \"line2\": \"Kalyani Nagar\",\n    \"city\": \"Pune\",\n    \"state\": \"Maharashtra\",\n    \"pincode\": \"411006\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('pan', utils.pan('ERROR', 'E'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('customerId', pm.response.json().data.customerId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "er-kyc-initiate",
+          "name": "Initiate CKYC",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/ckyc/initiate",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('pollCount', 0);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "er-kyc-poll",
+          "name": "Poll KYC status until finished",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/status",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// wait between polls (not before the first one)",
+                  "if (Number(pm.collectionVariables.get('pollCount') || 0) > 0) {",
+                  "  setTimeout(() => {}, Number(pm.environment.get('pollIntervalMs') || 1000));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const polls = Number(pm.collectionVariables.get('pollCount') || 0) + 1;",
+                  "pm.collectionVariables.set('pollCount', polls);",
+                  "const maxPolls = Number(pm.environment.get('maxPolls') || 20);",
+                  "if (body.data && body.data.status === 'IN_PROGRESS' && polls < maxPolls) {",
+                  "  console.log(`KYC still IN_PROGRESS (poll ${polls}), polling again`);",
+                  "  postman.setNextRequest(pm.info.requestId);",
+                  "} else {",
+                  "  pm.collectionVariables.set('pollCount', 0);",
+                  "  pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "  pm.test('KYC finished as FAILED', () => pm.expect(body.data.status).to.eql('FAILED'));",
+                  "  pm.test('failure code REGISTRY_UNAVAILABLE', () => pm.expect(body.data.failureCode).to.eql('REGISTRY_UNAVAILABLE'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "er-me",
+          "name": "Customer is REGISTERED",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/customers/me",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 500); // let the outbox deliver the status event"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('customer status REGISTERED', () => pm.expect(pm.response.json().data.status).to.eql('REGISTERED'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "mobile",
+      "value": ""
+    },
+    {
+      "key": "otp",
+      "value": ""
+    },
+    {
+      "key": "challengeId",
+      "value": ""
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "refreshToken",
+      "value": ""
+    },
+    {
+      "key": "oldRefreshToken",
+      "value": ""
+    },
+    {
+      "key": "userId",
+      "value": ""
+    },
+    {
+      "key": "sessionId",
+      "value": ""
+    },
+    {
+      "key": "pan",
+      "value": ""
+    },
+    {
+      "key": "idempotencyKey",
+      "value": ""
+    },
+    {
+      "key": "customerId",
+      "value": ""
+    },
+    {
+      "key": "customerVersion",
+      "value": ""
+    },
+    {
+      "key": "kycRequestId",
+      "value": ""
+    },
+    {
+      "key": "pollCount",
+      "value": ""
+    },
+    {
+      "key": "historyRouteId",
+      "value": ""
+    },
+    {
+      "key": "lockMobile",
+      "value": ""
+    },
+    {
+      "key": "lockOtp",
+      "value": ""
+    },
+    {
+      "key": "wrongTries",
+      "value": ""
+    },
+    {
+      "key": "rlMobile",
+      "value": ""
+    },
+    {
+      "key": "rlCount",
+      "value": ""
+    },
+    {
+      "key": "expiredToken",
+      "value": ""
+    }
+  ]
+}

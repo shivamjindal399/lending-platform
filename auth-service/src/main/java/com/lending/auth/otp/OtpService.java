@@ -76,6 +76,19 @@ public class OtpService {
                 .challengeId(challengeId).save();
     }
 
+    /** No OTP waiting: say "locked" if the last one was locked (clearer for the user), else "not found". */
+    private ApiException noActiveChallenge(String authType, String identityType, String identityValue,
+                                           ClientInfo client) {
+        boolean lastWasLocked = challengeRepository
+                .findFirstByAuthTypeAndIdentityTypeAndIdentityValueOrderByCreatedAtDesc(authType, identityType,
+                        identityValue)
+                .map(c -> c.getStatus() == ChallengeStatus.LOCKED)
+                .orElse(false);
+        audit(AuditEventType.VERIFY_FAILED, authType, identityType, identityValue, null,
+                lastWasLocked ? "OTP_LOCKED" : "NO_ACTIVE_OTP", client);
+        return new ApiException(lastWasLocked ? AuthErrorCode.OTP_LOCKED : AuthErrorCode.OTP_NOT_FOUND);
+    }
+
     /**
      * Checks the OTP against the newest pending challenge. Throws on any failure.
      *
@@ -87,10 +100,7 @@ public class OtpService {
         AuthChallenge challenge = challengeRepository
                 .findFirstByAuthTypeAndIdentityTypeAndIdentityValueAndStatusOrderByCreatedAtDesc(
                         authType, identityType, identityValue, ChallengeStatus.PENDING)
-                .orElseThrow(() -> {
-                    audit(AuditEventType.VERIFY_FAILED, authType, identityType, identityValue, null, "NO_ACTIVE_OTP", client);
-                    return new ApiException(AuthErrorCode.OTP_NOT_FOUND);
-                });
+                .orElseThrow(() -> noActiveChallenge(authType, identityType, identityValue, client));
         Instant now = clock.instant();
 
         if (challenge.isExpired(now)) {

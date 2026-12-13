@@ -29,9 +29,28 @@ public class CkycRegistry {
     record Data(Map<String, CkycRecord> records) {
     }
 
-    /** Unknown PANs behave as NOT_FOUND. */
+    /**
+     * Exact PAN first; otherwise a PAN of the same "family" (same 5 letters and last letter, any 4 digits),
+     * so ABCDE0001F, ABCDE0002F... all behave like ABCDE1234F. PAN is unique per customer, so this lets the
+     * Postman collections register a fresh customer on every run. Unknown PANs behave as NOT_FOUND.
+     */
     public Optional<CkycRecord> find(String pan) {
-        return Optional.ofNullable(pan == null ? null : recordsByPan.get(pan.toUpperCase()));
+        if (pan == null || pan.length() != 10) {
+            return Optional.empty();
+        }
+        String upper = pan.toUpperCase();
+        CkycRecord exact = recordsByPan.get(upper);
+        if (exact != null) {
+            return Optional.of(exact);
+        }
+        return recordsByPan.entrySet().stream()
+                .filter(e -> family(e.getKey()).equals(family(upper)))
+                .map(Map.Entry::getValue)
+                .findFirst();
+    }
+
+    private static String family(String pan) {
+        return pan.substring(0, 5) + pan.charAt(9);
     }
 
     public Optional<CkycRecord> findByCkycNumber(String ckycNumber) {

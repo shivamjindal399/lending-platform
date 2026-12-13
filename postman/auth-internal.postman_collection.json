@@ -1,0 +1,523 @@
+{
+  "info": {
+    "name": "Auth Service - internal API",
+    "description": "Direct calls to Auth (normally only the BFF calls it). Requests are signed with a 60 s ES256 service token for audience auth-service, issued by 'dev-tester' (allowed only in local/dev).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Time claims for the service token (JWT auth) of internal calls",
+          "const now = Math.floor(Date.now() / 1000);",
+          "pm.variables.set('nowEpoch', now);",
+          "pm.variables.set('expEpoch', now + 60);",
+          "",
+          "// Shared helpers, available to every request of this collection",
+          "utils = {",
+          "  digits: n => Array.from({length: n}, () => Math.floor(Math.random() * 10)).join(''),",
+          "  mobile: () => '7' + utils.digits(9),",
+          "  pan: (letters, last) => letters + utils.digits(4) + last,",
+          "};"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "id": "a-initiate",
+      "name": "Initiate MOBILE_OTP",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{authUrl}}/internal/auth/initiate?authType=MOBILE_OTP",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobile\": \"{{mobile}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('mobile', utils.mobile());"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('resend cooldown returned', () => pm.expect(pm.response.json().data.resendAfterSeconds).to.eql(30));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-resend",
+      "name": "Resend too soon -> 429",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{authUrl}}/internal/auth/initiate?authType=MOBILE_OTP",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobile\": \"{{mobile}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 429', () => pm.response.to.have.status(429));",
+              "pm.test('error code OTP_RESEND_COOLDOWN', () => pm.expect(pm.response.json().error.code).to.eql('OTP_RESEND_COOLDOWN'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-read",
+      "name": "Read OTP from mock SMS gateway",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{mockUrl}}/mock/sms/latest?mobile={{mobile}}",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('otp', pm.response.json().data.otp);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-verify",
+      "name": "Verify -> user + session + tokens",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{authUrl}}/internal/auth/verify?authType=MOBILE_OTP",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobile\": \"{{mobile}}\",\n  \"otp\": \"{{otp}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('accessToken', pm.response.json().data.accessToken);",
+              "pm.collectionVariables.set('refreshToken', pm.response.json().data.refreshToken);",
+              "pm.collectionVariables.set('sessionId', pm.response.json().data.sessionId);",
+              "pm.collectionVariables.set('userId', pm.response.json().data.userId);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-introspect",
+      "name": "Introspect -> active",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{authUrl}}/internal/auth/introspect",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"token\": \"{{accessToken}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('active, with user and mobile', () => {",
+              "  const d = pm.response.json().data;",
+              "  pm.expect(d.active).to.eql(true);",
+              "  pm.expect(d.userId).to.eql(pm.collectionVariables.get('userId'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-refresh",
+      "name": "Refresh (rotates the refresh token)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{authUrl}}/internal/auth/refresh",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('accessToken', pm.response.json().data.accessToken);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-logout",
+      "name": "Logout",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Session-Id",
+            "value": "{{sessionId}}"
+          }
+        ],
+        "url": "{{authUrl}}/internal/auth/logout"
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-introspect-after",
+      "name": "Introspect after logout -> inactive",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{authUrl}}/internal/auth/introspect",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"token\": \"{{accessToken}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('inactive', () => pm.expect(pm.response.json().data.active).to.eql(false));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-jwks",
+      "name": "JWKS (public keys for the BFF)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{authUrl}}/.well-known/jwks.json",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('one EC public key, no private part', () => {",
+              "  const k = pm.response.json().keys[0];",
+              "  pm.expect(k.kty).to.eql('EC');",
+              "  pm.expect(k).to.not.have.property('d');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-unsupported",
+      "name": "Unsupported auth type -> 400",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{authUrl}}/internal/auth/initiate?authType=PASSWORD",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"mobile\": \"{{mobile}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+              "pm.test('error code UNSUPPORTED_AUTH_TYPE', () => pm.expect(pm.response.json().error.code).to.eql('UNSUPPORTED_AUTH_TYPE'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-noauth",
+      "name": "No service token -> 401",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{authUrl}}/internal/auth/introspect",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"token\": \"x\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+              "pm.test('error code SERVICE_UNAUTHORIZED', () => pm.expect(pm.response.json().error.code).to.eql('SERVICE_UNAUTHORIZED'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "a-dev-expired",
+      "name": "Dev: mint an expired access token",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{authUrl}}/internal/dev/tokens/expired",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"sessionId\": \"{{sessionId}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "mobile",
+      "value": ""
+    },
+    {
+      "key": "otp",
+      "value": ""
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "refreshToken",
+      "value": ""
+    },
+    {
+      "key": "sessionId",
+      "value": ""
+    },
+    {
+      "key": "userId",
+      "value": ""
+    }
+  ],
+  "auth": {
+    "type": "jwt",
+    "jwt": [
+      {
+        "key": "algorithm",
+        "value": "ES256",
+        "type": "string"
+      },
+      {
+        "key": "privateKey",
+        "value": "{{devTesterPrivateKey}}",
+        "type": "string"
+      },
+      {
+        "key": "payload",
+        "value": "{\"iss\": \"dev-tester\", \"aud\": \"auth-service\", \"iat\": {{nowEpoch}}, \"exp\": {{expEpoch}}, \"jti\": \"{{$guid}}\"}",
+        "type": "string"
+      },
+      {
+        "key": "isSecretBase64Encoded",
+        "value": false,
+        "type": "boolean"
+      },
+      {
+        "key": "addTokenTo",
+        "value": "header",
+        "type": "string"
+      },
+      {
+        "key": "headerPrefix",
+        "value": "Bearer",
+        "type": "string"
+      },
+      {
+        "key": "queryParamKey",
+        "value": "token",
+        "type": "string"
+      },
+      {
+        "key": "header",
+        "value": "{}",
+        "type": "string"
+      }
+    ]
+  }
+}

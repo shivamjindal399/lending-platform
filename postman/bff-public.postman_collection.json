@@ -1,0 +1,821 @@
+{
+  "info": {
+    "name": "BFF - public API",
+    "description": "Every public endpoint once, in a working order. Protected requests use {{accessToken}} set by 'Verify OTP'.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Time claims for the service token (JWT auth) of internal calls",
+          "const now = Math.floor(Date.now() / 1000);",
+          "pm.variables.set('nowEpoch', now);",
+          "pm.variables.set('expEpoch', now + 60);",
+          "",
+          "// Shared helpers, available to every request of this collection",
+          "utils = {",
+          "  digits: n => Array.from({length: n}, () => Math.floor(Math.random() * 10)).join(''),",
+          "  mobile: () => '7' + utils.digits(9),",
+          "  pan: (letters, last) => letters + utils.digits(4) + last,",
+          "};"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "id": "b-otp-send",
+          "name": "Send OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "postman-{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/send",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('mobile', utils.mobile());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope with requestId', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.success).to.eql(true);",
+                  "  pm.expect(b.requestId).to.be.a('string');",
+                  "});",
+                  "pm.test('X-Request-Id echoed', () => pm.expect(pm.response.headers.get('X-Request-Id')).to.match(/^postman-/));",
+                  "pm.collectionVariables.set('challengeId', pm.response.json().data.challengeId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-otp-read",
+          "name": "Read OTP from mock SMS gateway (dev only)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{mockUrl}}/mock/sms/latest?mobile={{mobile}}",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('otp', pm.response.json().data.otp);",
+                  "pm.test('OTP is 6 digits', () => pm.expect(pm.collectionVariables.get('otp')).to.match(/^\\d{6}$/));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-otp-verify",
+          "name": "Verify OTP -> tokens",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/verify",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"{{mobile}}\",\n  \"otp\": \"{{otp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json().data;",
+                  "pm.test('new user gets tokens', () => {",
+                  "  pm.expect(d.newUser).to.eql(true);",
+                  "  pm.expect(d.tokenType).to.eql('Bearer');",
+                  "  pm.expect(d.accessTokenExpiresIn).to.eql(900);",
+                  "});",
+                  "pm.collectionVariables.set('accessToken', d.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', d.refreshToken);",
+                  "pm.collectionVariables.set('userId', d.userId);",
+                  "pm.collectionVariables.set('sessionId', d.sessionId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-otp-bad",
+          "name": "Validation error example (bad mobile)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/otp/send",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mobile\": \"12345\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('error code INVALID_MOBILE', () => pm.expect(pm.response.json().error.code).to.eql('INVALID_MOBILE'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Customer",
+      "item": [
+        {
+          "id": "b-register",
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/customers/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Rahul Sharma\",\n  \"dob\": \"1990-05-15\",\n  \"gender\": \"MALE\",\n  \"email\": \"user{{mobile}}@example.com\",\n  \"pan\": \"{{pan}}\",\n  \"currentAddress\": {\n    \"line1\": \"Flat 4B, Lake View Apartments\",\n    \"line2\": \"Kalyani Nagar\",\n    \"city\": \"Pune\",\n    \"state\": \"Maharashtra\",\n    \"pincode\": \"411006\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('pan', utils.pan('ABCDE', 'F'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('customerId', pm.response.json().data.customerId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-me",
+          "name": "Get my profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/customers/me",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('customerVersion', pm.response.json().data.version);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-patch",
+          "name": "Update my profile (optimistic locking with version)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/customers/me",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentAddress\": {\"line1\": \"22 Baner Road\", \"city\": \"Pune\", \"state\": \"Maharashtra\", \"pincode\": \"411045\"},\n  \"version\": {{customerVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('customerVersion', pm.response.json().data.version);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-patch-stale",
+          "name": "Update with a stale version -> 409",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/customers/me",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"x@example.com\",\n  \"version\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 409', () => pm.response.to.have.status(409));",
+                  "pm.test('error code VERSION_CONFLICT', () => pm.expect(pm.response.json().error.code).to.eql('VERSION_CONFLICT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-history",
+          "name": "My status history",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/customers/me/status-history",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "KYC",
+      "item": [
+        {
+          "id": "b-kyc-unsupported",
+          "name": "Unsupported KYC type -> 400",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/okyc/initiate",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
+                  "pm.test('error code KYC_TYPE_NOT_SUPPORTED', () => pm.expect(pm.response.json().error.code).to.eql('KYC_TYPE_NOT_SUPPORTED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-kyc-initiate",
+          "name": "Initiate CKYC",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/ckyc/initiate",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('pollCount', 0);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-kyc-status",
+          "name": "KYC status (polls until done)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/v1/kyc/status",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// wait between polls (not before the first one)",
+                  "if (Number(pm.collectionVariables.get('pollCount') || 0) > 0) {",
+                  "  setTimeout(() => {}, Number(pm.environment.get('pollIntervalMs') || 1000));",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "const polls = Number(pm.collectionVariables.get('pollCount') || 0) + 1;",
+                  "pm.collectionVariables.set('pollCount', polls);",
+                  "const maxPolls = Number(pm.environment.get('maxPolls') || 20);",
+                  "if (body.data && body.data.status === 'IN_PROGRESS' && polls < maxPolls) {",
+                  "  console.log(`KYC still IN_PROGRESS (poll ${polls}), polling again`);",
+                  "  postman.setNextRequest(pm.info.requestId);",
+                  "} else {",
+                  "  pm.collectionVariables.set('pollCount', 0);",
+                  "  pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "  pm.test('KYC finished as VERIFIED', () => pm.expect(body.data.status).to.eql('VERIFIED'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Session",
+      "item": [
+        {
+          "id": "b-refresh",
+          "name": "Refresh tokens",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{bffUrl}}/v1/auth/token/refresh",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('accessToken', pm.response.json().data.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', pm.response.json().data.refreshToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-logout",
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{bffUrl}}/v1/auth/logout",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Admin (internal, service token)",
+      "item": [
+        {
+          "id": "b-admin-list",
+          "name": "List routes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{bffUrl}}/internal/admin/routes",
+            "auth": {
+              "type": "jwt",
+              "jwt": [
+                {
+                  "key": "algorithm",
+                  "value": "ES256",
+                  "type": "string"
+                },
+                {
+                  "key": "privateKey",
+                  "value": "{{devTesterPrivateKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "payload",
+                  "value": "{\"iss\": \"dev-tester\", \"aud\": \"bff-service\", \"iat\": {{nowEpoch}}, \"exp\": {{expEpoch}}, \"jti\": \"{{$guid}}\"}",
+                  "type": "string"
+                },
+                {
+                  "key": "isSecretBase64Encoded",
+                  "value": false,
+                  "type": "boolean"
+                },
+                {
+                  "key": "addTokenTo",
+                  "value": "header",
+                  "type": "string"
+                },
+                {
+                  "key": "headerPrefix",
+                  "value": "Bearer",
+                  "type": "string"
+                },
+                {
+                  "key": "queryParamKey",
+                  "value": "token",
+                  "type": "string"
+                },
+                {
+                  "key": "header",
+                  "value": "{}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "pm.test('seeded routes present', () => pm.expect(pm.response.json().data.length).to.be.at.least(10));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-admin-refresh",
+          "name": "Refresh the route cache",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{bffUrl}}/internal/admin/routes/refresh",
+            "auth": {
+              "type": "jwt",
+              "jwt": [
+                {
+                  "key": "algorithm",
+                  "value": "ES256",
+                  "type": "string"
+                },
+                {
+                  "key": "privateKey",
+                  "value": "{{devTesterPrivateKey}}",
+                  "type": "string"
+                },
+                {
+                  "key": "payload",
+                  "value": "{\"iss\": \"dev-tester\", \"aud\": \"bff-service\", \"iat\": {{nowEpoch}}, \"exp\": {{expEpoch}}, \"jti\": \"{{$guid}}\"}",
+                  "type": "string"
+                },
+                {
+                  "key": "isSecretBase64Encoded",
+                  "value": false,
+                  "type": "boolean"
+                },
+                {
+                  "key": "addTokenTo",
+                  "value": "header",
+                  "type": "string"
+                },
+                {
+                  "key": "headerPrefix",
+                  "value": "Bearer",
+                  "type": "string"
+                },
+                {
+                  "key": "queryParamKey",
+                  "value": "token",
+                  "type": "string"
+                },
+                {
+                  "key": "header",
+                  "value": "{}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "b-admin-noauth",
+          "name": "Admin without a service token -> 401",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{bffUrl}}/internal/admin/routes/refresh",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401', () => pm.response.to.have.status(401));",
+                  "pm.test('error code SERVICE_UNAUTHORIZED', () => pm.expect(pm.response.json().error.code).to.eql('SERVICE_UNAUTHORIZED'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "mobile",
+      "value": ""
+    },
+    {
+      "key": "otp",
+      "value": ""
+    },
+    {
+      "key": "challengeId",
+      "value": ""
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "refreshToken",
+      "value": ""
+    },
+    {
+      "key": "userId",
+      "value": ""
+    },
+    {
+      "key": "sessionId",
+      "value": ""
+    },
+    {
+      "key": "pan",
+      "value": ""
+    },
+    {
+      "key": "customerId",
+      "value": ""
+    },
+    {
+      "key": "customerVersion",
+      "value": ""
+    },
+    {
+      "key": "pollCount",
+      "value": ""
+    }
+  ]
+}

@@ -135,6 +135,22 @@ class OtpServiceTest {
                         e -> assertThat(e.errorCode()).isEqualTo(AuthErrorCode.OTP_NOT_FOUND));
     }
 
+    @Test
+    void verifyAfterLockSaysLockedEvenWithTheRightOtp() {
+        AuthChallenge locked = challenge(NOW.minusSeconds(60), "123456");
+        locked.registerFailedAttempt();
+        locked.registerFailedAttempt();
+        locked.registerFailedAttempt();
+        when(repository.findFirstByAuthTypeAndIdentityTypeAndIdentityValueAndStatusOrderByCreatedAtDesc(
+                anyString(), anyString(), anyString(), eq(ChallengeStatus.PENDING))).thenReturn(Optional.empty());
+        when(repository.findFirstByAuthTypeAndIdentityTypeAndIdentityValueOrderByCreatedAtDesc(
+                anyString(), anyString(), anyString())).thenReturn(Optional.of(locked));
+
+        assertThatThrownBy(() -> otpService.verify(TYPE, "MOBILE", MOBILE, "123456", CLIENT))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.errorCode()).isEqualTo(AuthErrorCode.OTP_LOCKED));
+    }
+
     private AuthChallenge challenge(Instant createdAt, String otp) {
         return new AuthChallenge("c1", TYPE, "MOBILE", MOBILE, hasher.hash("c1:" + otp), 3,
                 createdAt, createdAt.plusSeconds(300));

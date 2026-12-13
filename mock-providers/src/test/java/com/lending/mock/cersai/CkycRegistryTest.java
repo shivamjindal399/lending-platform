@@ -23,6 +23,13 @@ class CkycRegistryTest {
     }
 
     @Test
+    void panOfTheSameFamilyBehavesLikeTheCannedOne() {
+        assertThat(registry.find("ABCDE0042F")).hasValueSatisfying(
+                r -> assertThat(r.fullName()).isEqualTo("RAHUL SHARMA"));
+        assertThat(registry.find("ABCDE0042G")).isEmpty();
+    }
+
+    @Test
     void findsRecordByCkycNumber() {
         assertThat(registry.findByCkycNumber("30012345678901")).hasValueSatisfying(
                 r -> assertThat(r.fullName()).isEqualTo("RAHUL SHARMA"));
