@@ -60,7 +60,43 @@ services:
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
 
-  # Java services are added here step by step (they reuse the x-java-service block above).
+  # Stand-ins for external systems (SMS gateway now, CKYC registry next).
+  mock-providers:
+    <<: *java-service
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        MODULE: mock-providers
+    ports:
+      - "127.0.0.1:8090:8080"
+
+  auth-service:
+    <<: *java-service
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        MODULE: auth-service
+    environment:
+      DB_HOST: mysql
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      AUTH_HMAC_KEY: ${AUTH_HMAC_KEY}
+      AUTH_JWT_PRIVATE_KEY: ${AUTH_JWT_PRIVATE_KEY}
+      AUTH_JWT_PUBLIC_KEY: ${AUTH_JWT_PUBLIC_KEY}
+      AUTH_DEV_ENDPOINTS_ENABLED: ${AUTH_DEV_ENDPOINTS_ENABLED:-false}
+      BFF_SERVICE_PUBLIC_KEY: ${BFF_SERVICE_PUBLIC_KEY}
+      DEV_TESTER_PUBLIC_KEY: ${DEV_TESTER_PUBLIC_KEY}
+      SMS_BASE_URL: http://mock-providers:8080
+    ports:
+      - "127.0.0.1:8081:8080"   # internal API, exposed on localhost for evaluation only
+    depends_on:
+      mysql:
+        condition: service_healthy
+      mock-providers:
+        condition: service_healthy
+
+  # More Java services are added here step by step (they reuse the x-java-service block above).
 
 networks:
   internal:

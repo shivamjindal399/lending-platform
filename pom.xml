@@ -20,6 +20,8 @@
 
     <modules>
         <module>common</module>
+        <module>mock-providers</module>
+        <module>auth-service</module>
     </modules>
 
     <properties>

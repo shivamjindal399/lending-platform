@@ -18,6 +18,13 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
+if ! docker buildx version >/dev/null 2>&1; then
+  echo "Docker BuildKit (buildx) is required. It ships with Docker Desktop and Docker Engine 23+." >&2
+  echo "On Colima/Homebrew: brew install docker-buildx" >&2
+  exit 1
+fi
+export DOCKER_BUILDKIT=1
+
 if [ ! -f .env ]; then
   cp .env.example .env
   echo "Created .env from .env.example"
@@ -36,6 +43,9 @@ set -a; source .env; set +a
 cat <<URLS
 
 All services are up and healthy.
+
+  Auth Service (internal)   http://localhost:8081    JWKS: http://localhost:8081/.well-known/jwks.json
+  Mock providers            http://localhost:8090    last SMS: /mock/sms/latest?mobile=<mobile>
 
   MySQL  localhost:${MYSQL_PORT:-3306}   schemas: auth_db, customer_db, kyc_db, bff_db
   Redis  localhost:${REDIS_PORT:-6379}

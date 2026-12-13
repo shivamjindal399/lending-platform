@@ -10,6 +10,7 @@
 
     <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
         <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <includeContext>false</includeContext>
             <customFields>{"service":"${serviceName}"}</customFields>
             <fieldNames>
                 <timestamp>timestamp</timestamp>
